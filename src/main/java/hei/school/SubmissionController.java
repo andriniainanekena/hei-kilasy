@@ -10,6 +10,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,6 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class SubmissionController {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SubmissionController.class);
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -180,6 +184,7 @@ public class SubmissionController {
         message.setText(text);
         mailSender.send(message);
         System.out.println("Email de note envoyé à " + row.get("email"));
+        notifyBySms((String) row.get("phone"), title, grade, id);
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
@@ -189,5 +194,26 @@ public class SubmissionController {
         result.put("late", late);
         result.put("feedback", feedback);
         return ResponseEntity.ok(result);
+    }
+
+    private void notifyBySms(String phone, String title, BigDecimal grade, long submissionId) {
+        if (phone == null || phone.isBlank()) {
+            LOG.warn("SMS ignoré : numéro absent pour la soumission {}", submissionId);
+            return;
+        }
+        try {
+            sendSms(phone, title, grade);
+        } catch (RuntimeException ex) {
+            // The grade is already persisted; an optional notification must not hide it.
+            LOG.warn("Échec SMS pour la soumission {}", submissionId, ex);
+        }
+    }
+
+    private void sendSms(String phone, String title, BigDecimal grade) {
+        if (Boolean.parseBoolean(System.getenv("KILASY_SMS_FAIL"))) {
+            throw new IllegalStateException("Panne SMS simulée");
+        }
+        LOG.info("[SMS] {} : Votre note pour « {} » est disponible : {}/20.",
+                phone, title, grade.toPlainString().replace('.', ','));
     }
 }
