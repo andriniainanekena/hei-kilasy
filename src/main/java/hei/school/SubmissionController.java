@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,8 +40,8 @@ public class SubmissionController {
     static BigDecimal gradeOutOf20(BigDecimal points, BigDecimal maxPoints,
                                   LocalDate deadline, LocalDateTime submittedAt) {
         long daysLate = 0;
-        LocalDateTime limit = deadline.plusDays(1).atStartOfDay();
-        if (!submittedAt.isBefore(limit)) {
+        if (deadline != null && submittedAt.toLocalDate().isAfter(deadline)) {
+            LocalDateTime limit = deadline.plusDays(1).atStartOfDay();
             Duration delay = Duration.between(limit, submittedAt);
             daysLate = delay.toDays();
             if (!delay.minusDays(daysLate).isZero()) {
@@ -83,14 +84,27 @@ public class SubmissionController {
             return ResponseEntity.status(409).body(Map.of("error", "Cet étudiant a déjà soumis cet exercice"));
         }
 
-        LocalDate deadline = ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
-        LocalDateTime now = LocalDateTime.now();
-        boolean late = now.toLocalDate().isAfter(deadline);
+        java.sql.Date storedDeadline = (java.sql.Date) exercises.get(0).get("deadline");
+        LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
+        Integer duration = (Integer) exercises.get(0).get("duration_minutes");
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        if (duration != null) {
+            List<Map<String, Object>> starts = jdbcTemplate.queryForList(
+                    "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?", id, studentId);
+            if (starts.isEmpty()) {
+                return ResponseEntity.status(422).body(Map.of("error", "Démarrez l'exercice avant de soumettre"));
+            }
+            LocalDateTime startedAt = ((Timestamp) starts.get(0).get("started_at")).toLocalDateTime();
+            if (now.isAfter(startedAt.plusMinutes(duration))) {
+                return ResponseEntity.status(422).body(Map.of("error", "Durée de l'exercice dépassée"));
+            }
+        }
+        boolean late = deadline != null && now.toLocalDate().isAfter(deadline);
 
-        jdbcTemplate.update(
-                "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) VALUES (?, ?, ?, ?, ?)",
+        Long submissionId = jdbcTemplate.queryForObject(
+                "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) "
+                        + "VALUES (?, ?, ?, ?, ?) RETURNING id", Long.class,
                 id, studentId, content, repoUrl, Timestamp.valueOf(now));
-        Long submissionId = jdbcTemplate.queryForObject("SELECT max(id) FROM submission", Long.class);
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", submissionId);
@@ -109,7 +123,8 @@ public class SubmissionController {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
         Map<String, Object> row = rows.get(0);
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        java.sql.Date storedDeadline = (java.sql.Date) row.get("deadline");
+        LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
 
         Map<String, Object> result = new HashMap<>();
@@ -119,7 +134,7 @@ public class SubmissionController {
         result.put("content", row.get("content"));
         result.put("repoUrl", row.get("repo_url"));
         result.put("submittedAt", submittedAt);
-        result.put("late", submittedAt.toLocalDate().isAfter(deadline));
+        result.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
         if (row.get("raw_points") != null) {
             BigDecimal raw = (BigDecimal) row.get("raw_points");
             BigDecimal max = (BigDecimal) row.get("max_points");
@@ -159,9 +174,10 @@ public class SubmissionController {
 
         // Match the NUMERIC(5, 2) column so every view uses the persisted points.
         points = points.setScale(2, RoundingMode.HALF_UP);
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        java.sql.Date storedDeadline = (java.sql.Date) row.get("deadline");
+        LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-        boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        boolean late = deadline != null && submittedAt.toLocalDate().isAfter(deadline);
         BigDecimal grade = gradeOutOf20(points, max, deadline, submittedAt);
 
         jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",

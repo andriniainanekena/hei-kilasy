@@ -23,8 +23,21 @@ CREATE TABLE IF NOT EXISTS exercise
     title       VARCHAR(200) NOT NULL,
     description TEXT,
     max_points  NUMERIC(5, 2) NOT NULL DEFAULT 20,
-    deadline    DATE         NOT NULL,
+    deadline    DATE,
+    duration_minutes INTEGER CHECK (duration_minutes > 0),
     created_at  TIMESTAMP    NOT NULL DEFAULT now()
+);
+
+-- Upgrade an existing C1/C2 database without deleting its data.
+ALTER TABLE exercise ALTER COLUMN deadline DROP NOT NULL;
+ALTER TABLE exercise ADD COLUMN IF NOT EXISTS duration_minutes INTEGER CHECK (duration_minutes > 0);
+
+CREATE TABLE IF NOT EXISTS exercise_start
+(
+    exercise_id BIGINT NOT NULL REFERENCES exercise (id),
+    student_id  BIGINT NOT NULL REFERENCES student (id),
+    started_at  TIMESTAMP NOT NULL,
+    PRIMARY KEY (exercise_id, student_id)
 );
 
 CREATE TABLE IF NOT EXISTS submission
