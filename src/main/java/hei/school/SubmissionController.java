@@ -1,7 +1,9 @@
 package hei.school;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -28,6 +30,25 @@ public class SubmissionController {
 
     @Autowired
     private JavaMailSender mailSender;
+
+    // Shared by the correction, transcript and CSV until the architecture is refactored.
+    static BigDecimal gradeOutOf20(BigDecimal points, BigDecimal maxPoints,
+                                  LocalDate deadline, LocalDateTime submittedAt) {
+        long daysLate = 0;
+        LocalDateTime limit = deadline.plusDays(1).atStartOfDay();
+        if (!submittedAt.isBefore(limit)) {
+            Duration delay = Duration.between(limit, submittedAt);
+            daysLate = delay.toDays();
+            if (!delay.minusDays(daysLate).isZero()) {
+                daysLate++;
+            }
+            // Midnight is already outside the deadline day.
+            daysLate = Math.max(1, daysLate);
+        }
+        BigDecimal kept = BigDecimal.ONE.subtract(BigDecimal.valueOf(Math.min(daysLate, 5), 1));
+        return points.multiply(BigDecimal.valueOf(20)).multiply(kept)
+                .divide(maxPoints, 1, RoundingMode.HALF_UP);
+    }
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -96,10 +117,10 @@ public class SubmissionController {
         result.put("submittedAt", submittedAt);
         result.put("late", submittedAt.toLocalDate().isAfter(deadline));
         if (row.get("raw_points") != null) {
-            double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
-            double max = ((BigDecimal) row.get("max_points")).doubleValue();
+            BigDecimal raw = (BigDecimal) row.get("raw_points");
+            BigDecimal max = (BigDecimal) row.get("max_points");
             result.put("rawPoints", raw);
-            result.put("grade", Math.round(raw / max * 20 * 10) / 10.0);
+            result.put("grade", gradeOutOf20(raw, max, deadline, submittedAt));
             result.put("feedback", row.get("feedback"));
         }
         return ResponseEntity.ok(result);
@@ -107,10 +128,15 @@ public class SubmissionController {
 
     @PutMapping("/submissions/{id}/grade")
     public ResponseEntity<?> grade(@PathVariable long id, @RequestBody Map<String, Object> body) {
-        if (body.get("points") == null) {
-            return ResponseEntity.badRequest().body(Map.of("error", "points est obligatoire"));
+        if (!(body.get("points") instanceof Number number)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "points doit être un nombre"));
         }
-        double points = ((Number) body.get("points")).doubleValue();
+        BigDecimal points;
+        try {
+            points = new BigDecimal(number.toString());
+        } catch (NumberFormatException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", "points doit être un nombre fini"));
+        }
         String feedback = (String) body.get("feedback");
 
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
@@ -122,20 +148,20 @@ public class SubmissionController {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
         Map<String, Object> row = rows.get(0);
-        double max = ((BigDecimal) row.get("max_points")).doubleValue();
-        if (points < 0 || points > max) {
+        BigDecimal max = (BigDecimal) row.get("max_points");
+        if (points.signum() < 0 || points.compareTo(max) > 0) {
             return ResponseEntity.badRequest().body(Map.of("error", "Les points doivent être entre 0 et " + max));
         }
 
-        jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
-                points, feedback, id);
-
-        // grade out of 20
-        double grade = Math.round(points / max * 20 * 10) / 10.0;
-
+        // Match the NUMERIC(5, 2) column so every view uses the persisted points.
+        points = points.setScale(2, RoundingMode.HALF_UP);
         LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
         boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        BigDecimal grade = gradeOutOf20(points, max, deadline, submittedAt);
+
+        jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
+                points, feedback, id);
 
         // notify the student by email
         String fullName = (String) row.get("full_name");
