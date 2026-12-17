@@ -8,7 +8,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,14 +19,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class CsvExport {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+
+    public CsvExport(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     @GetMapping("/exports/grades.csv")
     public ResponseEntity<String> export() {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT st.reference, st.full_name, st.email, st.cohort, e.title, e.deadline, s.submitted_at, s.raw_points, e.max_points, "
-                        + "COALESCE(s.submitted_at::date > e.deadline, false) AS late "
+                "SELECT st.reference, st.full_name, st.email, st.cohort, e.title, e.deadline, s.submitted_at, s.raw_points, e.max_points "
                         + "FROM submission s JOIN student st ON st.id = s.student_id JOIN exercise e ON e.id = s.exercise_id "
                         + "ORDER BY st.full_name, e.deadline");
 
@@ -35,12 +36,13 @@ public class CsvExport {
         csv.append("reference;etudiant;email;promotion;exercice;echeance;soumis_le;en_retard;note_sur_20\n");
         for (Map<String, Object> row : rows) {
             String note = "";
+            Date storedDeadline = (Date) row.get("deadline");
+            LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
+            LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
+            boolean late = new FixedDeadline(deadline).isLate(submittedAt);
             if (row.get("raw_points") != null) {
                 BigDecimal raw = (BigDecimal) row.get("raw_points");
                 BigDecimal max = (BigDecimal) row.get("max_points");
-                Date storedDeadline = (Date) row.get("deadline");
-                LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
-                LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
                 note = GradeCalculator.outOf20(raw, max, deadline, submittedAt)
                         .toPlainString().replace('.', ',');
             }
@@ -51,7 +53,7 @@ public class CsvExport {
                     .append(row.get("title")).append(';')
                     .append(row.get("deadline") == null ? "" : row.get("deadline")).append(';')
                     .append(row.get("submitted_at")).append(';')
-                    .append(Boolean.TRUE.equals(row.get("late")) ? "oui" : "non").append(';')
+                    .append(late ? "oui" : "non").append(';')
                     .append(note).append('\n');
         }
 

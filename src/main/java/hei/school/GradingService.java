@@ -31,8 +31,7 @@ public class GradingService {
         BigDecimal rawPoints = points.setScale(2, RoundingMode.HALF_UP);
         BigDecimal grade = GradeCalculator.outOf20(
                 rawPoints, max, submission.deadline(), submission.submittedAt());
-        boolean late = submission.deadline() != null
-                && submission.submittedAt().toLocalDate().isAfter(submission.deadline());
+        boolean late = new FixedDeadline(submission.deadline()).isLate(submission.submittedAt());
 
         repository.save(submissionId, rawPoints, feedback);
         GradeNotification notification = new GradeNotification(

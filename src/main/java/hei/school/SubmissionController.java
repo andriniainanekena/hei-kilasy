@@ -70,11 +70,13 @@ public class SubmissionController {
                 return ResponseEntity.status(422).body(Map.of("error", "Démarrez l'exercice avant de soumettre"));
             }
             LocalDateTime startedAt = ((Timestamp) starts.get(0).get("started_at")).toLocalDateTime();
-            if (now.isAfter(startedAt.plusMinutes(duration))) {
+            SubmissionWindow timeLimit = new TimeLimit(startedAt, duration);
+            if (timeLimit.isLate(now)) {
                 return ResponseEntity.status(422).body(Map.of("error", "Durée de l'exercice dépassée"));
             }
         }
-        boolean late = deadline != null && now.toLocalDate().isAfter(deadline);
+        SubmissionWindow fixedDeadline = new FixedDeadline(deadline);
+        boolean late = fixedDeadline.isLate(now);
 
         Long submissionId = jdbcTemplate.queryForObject(
                 "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) "
@@ -109,7 +111,7 @@ public class SubmissionController {
         result.put("content", row.get("content"));
         result.put("repoUrl", row.get("repo_url"));
         result.put("submittedAt", submittedAt);
-        result.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
+        result.put("late", new FixedDeadline(deadline).isLate(submittedAt));
         if (row.get("raw_points") != null) {
             BigDecimal raw = (BigDecimal) row.get("raw_points");
             BigDecimal max = (BigDecimal) row.get("max_points");

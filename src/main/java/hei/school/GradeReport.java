@@ -12,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -22,8 +21,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class GradeReport {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+
+    public GradeReport(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     public Map<String, Object> build(long studentId) {
         List<Map<String, Object>> students = jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId);
@@ -47,6 +49,7 @@ public class GradeReport {
             Map<String, Object> line = new LinkedHashMap<>();
             Date storedDeadline = (Date) row.get("deadline");
             LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
+            FixedDeadline fixedDeadline = new FixedDeadline(deadline);
             line.put("exercise", row.get("title"));
             line.put("deadline", deadline);
             if (row.get("duration_minutes") != null) {
@@ -55,7 +58,7 @@ public class GradeReport {
             }
 
             if (row.get("submission_id") == null) {
-                if (deadline != null && deadline.isBefore(LocalDate.now())) {
+                if (fixedDeadline.isPast(LocalDate.now())) {
                     line.put("status", "NON RENDU");
                 } else {
                     line.put("status", "À RENDRE");
@@ -64,7 +67,7 @@ public class GradeReport {
             } else {
                 LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
                 line.put("submittedAt", submittedAt);
-                line.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
+                line.put("late", fixedDeadline.isLate(submittedAt));
                 if (row.get("duration_minutes") != null && row.get("started_at") != null) {
                     LocalDateTime startedAt = ((Timestamp) row.get("started_at")).toLocalDateTime();
                     line.put("timeUsedMinutes", Duration.between(startedAt, submittedAt).toMinutes());
