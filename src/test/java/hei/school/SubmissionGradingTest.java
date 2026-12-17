@@ -21,18 +21,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.test.util.ReflectionTestUtils;
 
 class SubmissionGradingTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final JavaMailSender mail = mock(JavaMailSender.class);
-    private final SubmissionController controller = new SubmissionController();
-
-    SubmissionGradingTest() {
-        ReflectionTestUtils.setField(controller, "jdbcTemplate", jdbc);
-        ReflectionTestUtils.setField(controller, "mailSender", mail);
-    }
+    private final SubmissionController controller = new SubmissionController(
+            jdbc, List.of(new EmailGradeNotifier(mail), new SmsGradeNotifier("false")));
 
     @Test
     void persistsPointsBeforeSendingTheGrade() {

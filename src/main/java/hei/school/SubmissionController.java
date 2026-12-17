@@ -10,13 +10,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,13 +22,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class SubmissionController {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SubmissionController.class);
+    private final JdbcTemplate jdbcTemplate;
+    private final List<GradeNotifier> notifiers;
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
-
-    @Autowired
-    private JavaMailSender mailSender;
+    public SubmissionController(JdbcTemplate jdbcTemplate, List<GradeNotifier> notifiers) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.notifiers = List.copyOf(notifiers);
+    }
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -163,24 +158,10 @@ public class SubmissionController {
         jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
                 points, feedback, id);
 
-        // notify the student by email
-        String fullName = (String) row.get("full_name");
-        String firstName = fullName.split(" ")[0];
-        String title = (String) row.get("title");
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom("notes@kilasy.test");
-        message.setTo((String) row.get("email"));
-        message.setSubject("Kilasy : nouvelle note pour " + title);
-        String text = "Bonjour " + firstName + ",\n\n"
-                + "Ta note pour « " + title + " » est disponible : " + grade + "/20.\n";
-        if (feedback != null && !feedback.isBlank()) {
-            text += "\nCommentaire de l'enseignant : " + feedback + "\n";
-        }
-        text += "\nL'équipe Kilasy";
-        message.setText(text);
-        mailSender.send(message);
-        System.out.println("Email de note envoyé à " + row.get("email"));
-        notifyBySms((String) row.get("phone"), title, grade, id);
+        GradeNotification notification = new GradeNotification(
+                id, (String) row.get("full_name"), (String) row.get("email"),
+                (String) row.get("phone"), (String) row.get("title"), grade, feedback);
+        notifiers.forEach(notifier -> notifier.gradePublished(notification));
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
@@ -190,26 +171,5 @@ public class SubmissionController {
         result.put("late", late);
         result.put("feedback", feedback);
         return ResponseEntity.ok(result);
-    }
-
-    private void notifyBySms(String phone, String title, BigDecimal grade, long submissionId) {
-        if (phone == null || phone.isBlank()) {
-            LOG.warn("SMS ignoré : numéro absent pour la soumission {}", submissionId);
-            return;
-        }
-        try {
-            sendSms(phone, title, grade);
-        } catch (RuntimeException ex) {
-            // The grade is already persisted; an optional notification must not hide it.
-            LOG.warn("Échec SMS pour la soumission {}", submissionId, ex);
-        }
-    }
-
-    private void sendSms(String phone, String title, BigDecimal grade) {
-        if (Boolean.parseBoolean(System.getenv("KILASY_SMS_FAIL"))) {
-            throw new IllegalStateException("Panne SMS simulée");
-        }
-        LOG.info("[SMS] {} : Votre note pour « {} » est disponible : {}/20.",
-                phone, title, grade.toPlainString().replace('.', ','));
     }
 }
