@@ -169,6 +169,6 @@ public class ExerciseController {
                 "studentId", studentId,
                 "startedAt", startedAt,
                 "durationMinutes", duration,
-                "endsAt", startedAt.plusMinutes(duration)));
+                "endsAt", new TimeLimit(startedAt, duration).endsAt()));
     }
 }
