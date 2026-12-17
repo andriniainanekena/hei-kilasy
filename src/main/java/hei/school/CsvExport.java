@@ -41,7 +41,7 @@ public class CsvExport {
                 Date storedDeadline = (Date) row.get("deadline");
                 LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
                 LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-                note = SubmissionController.gradeOutOf20(raw, max, deadline, submittedAt)
+                note = GradeCalculator.outOf20(raw, max, deadline, submittedAt)
                         .toPlainString().replace('.', ',');
             }
             csv.append(row.get("reference")).append(';')

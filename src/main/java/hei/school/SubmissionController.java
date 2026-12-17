@@ -3,7 +3,6 @@ package hei.school;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -35,25 +34,6 @@ public class SubmissionController {
 
     @Autowired
     private JavaMailSender mailSender;
-
-    // Shared by the correction, transcript and CSV until the architecture is refactored.
-    static BigDecimal gradeOutOf20(BigDecimal points, BigDecimal maxPoints,
-                                  LocalDate deadline, LocalDateTime submittedAt) {
-        long daysLate = 0;
-        if (deadline != null && submittedAt.toLocalDate().isAfter(deadline)) {
-            LocalDateTime limit = deadline.plusDays(1).atStartOfDay();
-            Duration delay = Duration.between(limit, submittedAt);
-            daysLate = delay.toDays();
-            if (!delay.minusDays(daysLate).isZero()) {
-                daysLate++;
-            }
-            // Midnight is already outside the deadline day.
-            daysLate = Math.max(1, daysLate);
-        }
-        BigDecimal kept = BigDecimal.ONE.subtract(BigDecimal.valueOf(Math.min(daysLate, 5), 1));
-        return points.multiply(BigDecimal.valueOf(20)).multiply(kept)
-                .divide(maxPoints, 1, RoundingMode.HALF_UP);
-    }
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -139,7 +119,7 @@ public class SubmissionController {
             BigDecimal raw = (BigDecimal) row.get("raw_points");
             BigDecimal max = (BigDecimal) row.get("max_points");
             result.put("rawPoints", raw);
-            result.put("grade", gradeOutOf20(raw, max, deadline, submittedAt));
+            result.put("grade", GradeCalculator.outOf20(raw, max, deadline, submittedAt));
             result.put("feedback", row.get("feedback"));
         }
         return ResponseEntity.ok(result);
@@ -178,7 +158,7 @@ public class SubmissionController {
         LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
         boolean late = deadline != null && submittedAt.toLocalDate().isAfter(deadline);
-        BigDecimal grade = gradeOutOf20(points, max, deadline, submittedAt);
+        BigDecimal grade = GradeCalculator.outOf20(points, max, deadline, submittedAt);
 
         jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
                 points, feedback, id);

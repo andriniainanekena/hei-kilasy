@@ -25,7 +25,7 @@ class GradeCalculatorTest {
     void preservesGradeAndPenalty(
             String points, String maxPoints, String deadline, String submittedAt, String expected) {
         LocalDate date = deadline == null ? null : LocalDate.parse(deadline);
-        assertEquals(new BigDecimal(expected), SubmissionController.gradeOutOf20(
+        assertEquals(new BigDecimal(expected), GradeCalculator.outOf20(
                 new BigDecimal(points), new BigDecimal(maxPoints), date,
                 LocalDateTime.parse(submittedAt)));
     }
