@@ -1,7 +1,6 @@
 package hei.school;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -9,6 +8,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,11 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class SubmissionController {
 
     private final JdbcTemplate jdbcTemplate;
-    private final List<GradeNotifier> notifiers;
+    private final GradingService gradingService;
 
-    public SubmissionController(JdbcTemplate jdbcTemplate, List<GradeNotifier> notifiers) {
+    public SubmissionController(JdbcTemplate jdbcTemplate, GradingService gradingService) {
         this.jdbcTemplate = jdbcTemplate;
-        this.notifiers = List.copyOf(notifiers);
+        this.gradingService = gradingService;
     }
 
     @PostMapping("/exercises/{id}/submissions")
@@ -133,43 +133,24 @@ public class SubmissionController {
         }
         String feedback = (String) body.get("feedback");
 
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT s.*, e.title, e.deadline, e.max_points, st.full_name, st.email, st.phone "
-                        + "FROM submission s JOIN exercise e ON e.id = s.exercise_id JOIN student st ON st.id = s.student_id "
-                        + "WHERE s.id = ?",
-                id);
-        if (rows.isEmpty()) {
+        Optional<GradingService.Result> graded;
+        try {
+            graded = gradingService.grade(id, points, feedback);
+        } catch (GradingService.InvalidPointsException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+        if (graded.isEmpty()) {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
-        Map<String, Object> row = rows.get(0);
-        BigDecimal max = (BigDecimal) row.get("max_points");
-        if (points.signum() < 0 || points.compareTo(max) > 0) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Les points doivent être entre 0 et " + max));
-        }
 
-        // Match the NUMERIC(5, 2) column so every view uses the persisted points.
-        points = points.setScale(2, RoundingMode.HALF_UP);
-        java.sql.Date storedDeadline = (java.sql.Date) row.get("deadline");
-        LocalDate deadline = storedDeadline == null ? null : storedDeadline.toLocalDate();
-        LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-        boolean late = deadline != null && submittedAt.toLocalDate().isAfter(deadline);
-        BigDecimal grade = GradeCalculator.outOf20(points, max, deadline, submittedAt);
-
-        jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
-                points, feedback, id);
-
-        GradeNotification notification = new GradeNotification(
-                id, (String) row.get("full_name"), (String) row.get("email"),
-                (String) row.get("phone"), (String) row.get("title"), grade, feedback);
-        notifiers.forEach(notifier -> notifier.gradePublished(notification));
-
+        GradingService.Result grade = graded.get();
         Map<String, Object> result = new HashMap<>();
-        result.put("id", id);
-        result.put("rawPoints", points);
-        result.put("maxPoints", max);
-        result.put("grade", grade);
-        result.put("late", late);
-        result.put("feedback", feedback);
+        result.put("id", grade.id());
+        result.put("rawPoints", grade.rawPoints());
+        result.put("maxPoints", grade.maxPoints());
+        result.put("grade", grade.grade());
+        result.put("late", grade.late());
+        result.put("feedback", grade.feedback());
         return ResponseEntity.ok(result);
     }
 }

@@ -27,7 +27,8 @@ class SubmissionGradingTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final JavaMailSender mail = mock(JavaMailSender.class);
     private final SubmissionController controller = new SubmissionController(
-            jdbc, List.of(new EmailGradeNotifier(mail), new SmsGradeNotifier("false")));
+            jdbc, new GradingService(new JdbcGradingRepository(jdbc),
+                    List.of(new EmailGradeNotifier(mail), new SmsGradeNotifier("false"))));
 
     @Test
     void persistsPointsBeforeSendingTheGrade() {
